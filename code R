@@ -1,0 +1,121 @@
+
+---
+
+### الخطوة 4: محتوى `simulation_LL_NW_ridge.R`
+
+انسخ كود المحاكاة الكامل (الذي تم تطويره سابقاً) والصقه في ملف `simulation_LL_NW_ridge.R`. تأكد من أنه يحتوي على:
+
+- دوال مساعدة (`trapz`, `K_epan`, `L_gauss`)
+- دالة `NW`
+- دالة `LL_ridge`
+- دالة `gen_data`
+- دالة `silverman`
+- حلقة المحاكاة الرئيسية (500 تكرار)
+- حفظ النتائج في `results_ISE`, `results_df`, `summary_table`, `sens`
+
+---
+
+### الخطوة 5: محتوى `plot_panel.R`
+
+انسخ الكود التالي والصقه في ملف `plot_panel.R`:
+
+```r
+# ======================================================================
+# Plot panel for simulation results
+# ======================================================================
+
+packages_plot <- c("patchwork", "ggpubr", "ggplot2", "dplyr", "tidyr")
+installed <- installed.packages()[, "Package"]
+for (pkg in packages_plot) {
+  if (!(pkg %in% installed)) {
+    install.packages(pkg, dependencies = TRUE)
+  }
+  library(pkg, character.only = TRUE)
+}
+
+# --- Plot 1: Density estimates ---
+set.seed(1)
+if (!exists("run_one")) stop("Please run simulation first.")
+one_rep <- run_one(200, 0.6, 1e-6, y_grid, alpha = 3)
+
+dens_plot_df <- data.frame(
+  y = rep(y_grid, 4),
+  density = c(one_rep$true, one_rep$vec_nw, one_rep$vec_ll, one_rep$vec_llr),
+  method = factor(rep(c("True", "NW", "LL (standard)", "LL with Ridge"), 
+                      each = length(y_grid)),
+                  levels = c("True", "NW", "LL (standard)", "LL with Ridge"))
+)
+
+p1 <- ggplot(dens_plot_df, aes(x = y, y = density, colour = method, linetype = method)) +
+  geom_line(linewidth = 1.3) +
+  scale_colour_manual(values = c("black", "#0072B2", "#D55E00", "#009E73")) +
+  labs(title = "Conditional Density Estimates (n=200, ρ=0.6)",
+       x = "y", y = "Density", colour = "Method", linetype = "Method") +
+  theme_bw(base_size = 12) +
+  theme(legend.position = "bottom", 
+        legend.direction = "horizontal",
+        plot.title = element_text(hjust = 0.5, face = "bold"))
+
+# --- Plot 2: ISE boxplot ---
+sub_df <- results_df %>% 
+  filter(n == 200, rho == 0.6) %>%
+  select(llr_ise, nw_ise) %>%
+  pivot_longer(everything(), names_to = "method", values_to = "ISE")
+sub_df$method <- ifelse(sub_df$method == "llr_ise", "LL with Ridge", "NW")
+
+p2 <- ggplot(sub_df, aes(x = method, y = ISE, fill = method)) +
+  geom_boxplot(alpha = 0.7, outlier.size = 1.2) +
+  scale_fill_manual(values = c("#0072B2", "#009E73")) +
+  labs(title = "ISE Comparison (n=200, ρ=0.6)",
+       x = "", y = "ISE") +
+  theme_bw(base_size = 12) +
+  theme(legend.position = "none",
+        plot.title = element_text(hjust = 0.5, face = "bold")) +
+  stat_compare_means(method = "wilcox.test", label = "p.format", 
+                     label.y = max(sub_df$ISE) * 0.9)
+
+# --- Plot 3: Ridge sensitivity ---
+sens_df <- sens
+sens_df$delta <- as.factor(sens_df$delta)
+
+p3 <- ggplot(sens_df, aes(x = delta, y = ISE, group = 1)) +
+  geom_line(color = "#D55E00", size = 1.2) +
+  geom_point(size = 3, color = "#D55E00") +
+  labs(title = "ISE Sensitivity to Ridge Parameter (δ)",
+       x = expression(delta), y = "ISE") +
+  theme_bw(base_size = 12) +
+  theme(plot.title = element_text(hjust = 0.5, face = "bold"),
+        axis.text.x = element_text(angle = 45, hjust = 1)) +
+  geom_hline(yintercept = min(sens_df$ISE), linetype = "dashed", color = "gray30")
+
+# --- Plot 4: Coverage ---
+cov_plot_df <- summary_table %>%
+  select(n, rho, nw_cov, llr_cov) %>%
+  pivot_longer(cols = c(nw_cov, llr_cov), 
+               names_to = "method", values_to = "coverage") %>%
+  mutate(method = ifelse(method == "nw_cov", "NW", "LL with Ridge"),
+         n = as.factor(n),
+         rho = as.factor(rho))
+
+p4 <- ggplot(cov_plot_df, aes(x = n, y = coverage, fill = method)) +
+  geom_bar(stat = "identity", position = position_dodge(width = 0.7), width = 0.6) +
+  facet_wrap(~ rho, labeller = labeller(rho = c(`0.3` = "ρ = 0.3", `0.6` = "ρ = 0.6"))) +
+  scale_fill_manual(values = c("#0072B2", "#009E73")) +
+  labs(title = "Actual Coverage Comparison (95% CI)",
+       x = "Sample Size (n)", y = "Coverage", fill = "Method") +
+  theme_bw(base_size = 12) +
+  theme(plot.title = element_text(hjust = 0.5, face = "bold"),
+        legend.position = "bottom") +
+  geom_hline(yintercept = 0.95, linetype = "dashed", color = "red", alpha = 0.5) +
+  coord_cartesian(ylim = c(0, 1))
+
+# --- Combine ---
+final_plot <- (p1 + p2) / (p3 + p4) +
+  plot_annotation(title = "Simulation Results for Functional Conditional Density Estimator",
+                  subtitle = "Comparison of NW, Standard LL, and Ridge-Regularised LL under AR(1) Dependence",
+                  theme = theme(plot.title = element_text(hjust = 0.5, face = "bold", size = 16),
+                                plot.subtitle = element_text(hjust = 0.5, size = 12)))
+
+print(final_plot)
+ggsave("simulation_results_panel.png", final_plot, width = 14, height = 12, dpi = 300)
+cat("\n===== Panel saved to: simulation_results_panel.png =====\n")
